@@ -222,6 +222,11 @@ def _aicc(residuals: np.ndarray, n_params: int) -> float:
     exponential-generated data at n=10). AICc corrects for this.
     """
     n = len(residuals)
+    if n - n_params - 1 <= 0:
+        raise ValueError(
+            f"AICc needs more data points than parameters (n={n}, "
+            f"n_params={n_params}); at least {n_params + 2} points are required"
+        )
     rss = np.sum(residuals**2)
     aic = n * np.log(rss / n) + 2 * n_params
     return aic + (2 * n_params * (n_params + 1)) / (n - n_params - 1)

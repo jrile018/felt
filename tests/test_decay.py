@@ -204,3 +204,42 @@ def test_compare_decay_kernels_prefers_exponential_when_data_is_exponential():
     results = compare_decay_kernels(decay_curve)
 
     assert results["exponential"]["aicc"] < results["power_law"]["aicc"]
+
+
+def test_compare_decay_kernels_degrades_gracefully_when_power_law_aicc_is_undefined():
+    # Exactly 5 points: fit_power_law_kernel's own guard (>=5) lets the
+    # curve_fit succeed, but AICc with n_params=4 needs n >= 6.
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900, 1800],
+            "mean_impact": [0.01, 0.008, 0.005, 0.003, 0.0025],
+        }
+    )
+
+    results = compare_decay_kernels(decay_curve)
+
+    assert results["power_law"]["aicc"] == float("inf")
+    assert results["power_law"]["params"] is None
+    assert results["power_law"]["error"] is not None
+    # Exponential (n_params=3) is fine at n=5: 5-3-1=1 > 0.
+    assert results["exponential"]["aicc"] < float("inf")
+
+
+def test_compare_decay_kernels_degrades_gracefully_when_exponential_aicc_is_undefined():
+    # Exactly 4 points: fit_decay_kernel's own guard (>=4) lets that fit
+    # succeed, but AICc with n_params=3 needs n >= 5.
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900],
+            "mean_impact": [0.01, 0.008, 0.005, 0.003],
+        }
+    )
+
+    results = compare_decay_kernels(decay_curve)
+
+    assert results["exponential"]["aicc"] == float("inf")
+    assert results["exponential"]["params"] is None
+    assert results["exponential"]["error"] is not None
+    # Power-law never even attempts a fit at n=4 (its own guard requires >=5).
+    assert results["power_law"]["aicc"] == float("inf")
+    assert results["power_law"]["params"] is None

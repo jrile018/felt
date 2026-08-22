@@ -1,10 +1,11 @@
 import numpy as np
 import pandas as pd
+import pytest
 from unittest.mock import patch
 
 from scipy.optimize import curve_fit as real_curve_fit
 
-from impact.analysis import bootstrap_alpha, compare_impact_models
+from impact.analysis import bootstrap_alpha, compare_impact_models, reconcile_kyle_lambda
 
 
 def test_bootstrap_alpha_recovers_known_exponent_with_a_tight_ci():
@@ -81,3 +82,39 @@ def test_compare_impact_models_handles_a_model_that_fails_to_converge():
     assert len(succeeded_models) == 2
     for name in succeeded_models:
         assert results[name]["aic"] < float("inf")
+
+
+def test_reconcile_kyle_lambda_ratio_is_one_when_they_agree():
+    alpha, c, q_ref = 0.5, 0.02, 0.01
+    implied_lambda = alpha * c * q_ref ** (alpha - 1.0)  # = 0.1
+
+    result = reconcile_kyle_lambda(
+        power_law_params={"const": c, "alpha": alpha},
+        linear_params={"slope": implied_lambda, "intercept": 0.0},
+        q_frac_reference=q_ref,
+    )
+
+    assert result["sqrt_law_implied_lambda"] == pytest.approx(0.1)
+    assert result["kyle_lambda"] == pytest.approx(0.1)
+    assert result["ratio"] == pytest.approx(1.0)
+
+
+def test_reconcile_kyle_lambda_ratio_reflects_disagreement():
+    alpha, c, q_ref = 0.5, 0.02, 0.01
+
+    result = reconcile_kyle_lambda(
+        power_law_params={"const": c, "alpha": alpha},
+        linear_params={"slope": 0.05, "intercept": 0.0},
+        q_frac_reference=q_ref,
+    )
+
+    assert result["ratio"] == pytest.approx(0.5)
+
+
+def test_reconcile_kyle_lambda_rejects_nonpositive_q_frac_reference():
+    with pytest.raises(ValueError, match="q_frac_reference"):
+        reconcile_kyle_lambda(
+            power_law_params={"const": 0.02, "alpha": 0.5},
+            linear_params={"slope": 0.1, "intercept": 0.0},
+            q_frac_reference=0.0,
+        )

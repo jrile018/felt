@@ -104,3 +104,52 @@ def _aic(residuals: np.ndarray, n_params: int) -> float:
     n = len(residuals)
     rss = np.sum(residuals**2)
     return n * np.log(rss / n) + 2 * n_params
+
+
+def reconcile_kyle_lambda(
+    power_law_params: dict, linear_params: dict, q_frac_reference: float
+) -> dict:
+    """Compare the directly-estimated Kyle's lambda (the linear model's
+    slope from compare_impact_models) against the local impact
+    sensitivity implied by the fitted square-root law at a reference
+    order size.
+
+    I(Q) = c * Q^alpha implies dI/dQ = alpha * c * Q^(alpha - 1) -- the
+    "local" impact sensitivity a linear (Kyle-style) model would need to
+    match at that specific order size. This function computes that
+    implied sensitivity and compares it to the separately-estimated
+    linear-model slope; a ratio far from 1 means Kyle's lambda and the
+    sqrt law disagree on the magnitude of impact, as several empirical
+    equity studies have found.
+
+    power_law_params: {"const": c, "alpha": alpha} -- e.g.
+        compare_impact_models(df)["power_law"]["params"].
+    linear_params: {"slope": ..., "intercept": ...} -- e.g.
+        compare_impact_models(df)["linear"]["params"]; "slope" is taken
+        as the directly-estimated Kyle's lambda.
+    q_frac_reference: the order size (as a fraction of daily volume) at
+        which to evaluate the sqrt law's local sensitivity -- e.g. the
+        median q_frac in the dataset the models were fit on.
+    """
+    if q_frac_reference <= 0:
+        raise ValueError(
+            f"q_frac_reference must be positive, got {q_frac_reference}"
+        )
+
+    c = power_law_params["const"]
+    alpha = power_law_params["alpha"]
+    kyle_lambda = linear_params["slope"]
+
+    sqrt_law_implied_lambda = alpha * c * q_frac_reference ** (alpha - 1.0)
+    ratio = (
+        kyle_lambda / sqrt_law_implied_lambda
+        if sqrt_law_implied_lambda != 0
+        else float("nan")
+    )
+
+    return {
+        "kyle_lambda": kyle_lambda,
+        "sqrt_law_implied_lambda": sqrt_law_implied_lambda,
+        "ratio": ratio,
+        "q_frac_reference": q_frac_reference,
+    }

@@ -35,3 +35,16 @@ def test_load_agg_trades_tolerates_extra_trailing_column(tmp_path):
 
     assert len(df) == 1
     assert df["side"].iloc[0] == "sell"
+
+
+def test_load_agg_trades_parses_lowercase_boolean_strings(tmp_path):
+    csv_content = (
+        "1,100.5,0.01,1,1,1700000000000,true\n"
+        "2,100.6,0.02,2,2,1700000000500,false\n"
+    )
+    path = tmp_path / "trades.csv"
+    path.write_text(csv_content)
+
+    df = load_agg_trades(str(path))
+
+    assert list(df["side"]) == ["sell", "buy"]

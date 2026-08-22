@@ -8,6 +8,11 @@ import pandas as pd
 def add_impact_features(
     metaorders: pd.DataFrame, pre_trade_price: float, daily_volume: float
 ) -> pd.DataFrame:
+    if pre_trade_price <= 0:
+        raise ValueError(f"pre_trade_price must be positive, got {pre_trade_price}")
+    if daily_volume <= 0:
+        raise ValueError(f"daily_volume must be positive, got {daily_volume}")
+
     df = metaorders.copy()
     sign = np.where(df["side"] == "buy", 1.0, -1.0)
     df["impact"] = sign * (df["vwap"] - pre_trade_price) / pre_trade_price
@@ -22,6 +27,11 @@ def fit_power_law(df: pd.DataFrame, min_q_frac: float = 1e-6) -> dict:
     degenerate in log space, not a source of signal.
     """
     d = df[(df["q_frac"] > min_q_frac) & (df["impact"] != 0)]
+    if len(d) < 2:
+        raise ValueError(
+            f"fit_power_law needs at least 2 non-degenerate rows after filtering "
+            f"(q_frac > {min_q_frac} and impact != 0), got {len(d)}"
+        )
 
     x = np.log(d["q_frac"].to_numpy())
     y = np.log(d["impact"].abs().to_numpy())

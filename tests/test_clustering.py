@@ -55,3 +55,12 @@ def test_cluster_metaorders_splits_on_side_change_even_within_gap():
 
     assert len(metaorders) == 2
     assert list(metaorders["side"]) == ["buy", "sell"]
+
+
+def test_cluster_metaorders_raises_on_missing_columns():
+    trades = pd.DataFrame(
+        {"timestamp": [pd.Timestamp("2024-01-01", tz="UTC")], "price": [100.0]}
+    )
+
+    with pytest.raises(ValueError, match="quantity"):
+        cluster_metaorders(trades, max_gap_seconds=1.0)

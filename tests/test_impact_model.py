@@ -37,3 +37,24 @@ def test_fit_power_law_recovers_known_exponent_from_synthetic_data():
     assert result["alpha"] == pytest.approx(true_alpha, abs=0.05)
     assert result["r2"] > 0.8
     assert result["n"] == n
+
+
+def test_add_impact_features_rejects_nonpositive_pre_trade_price():
+    metaorders = pd.DataFrame({"side": ["buy"], "vwap": [101.0], "total_qty": [10.0]})
+
+    with pytest.raises(ValueError, match="pre_trade_price"):
+        add_impact_features(metaorders, pre_trade_price=0.0, daily_volume=1000.0)
+
+
+def test_add_impact_features_rejects_nonpositive_daily_volume():
+    metaorders = pd.DataFrame({"side": ["buy"], "vwap": [101.0], "total_qty": [10.0]})
+
+    with pytest.raises(ValueError, match="daily_volume"):
+        add_impact_features(metaorders, pre_trade_price=100.0, daily_volume=-5.0)
+
+
+def test_fit_power_law_raises_clear_error_when_insufficient_rows():
+    df = pd.DataFrame({"q_frac": [1e-3], "impact": [0.01]})
+
+    with pytest.raises(ValueError, match="at least 2"):
+        fit_power_law(df)

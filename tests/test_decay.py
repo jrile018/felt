@@ -62,3 +62,52 @@ def test_compute_impact_decay_curve_rejects_nonpositive_pre_trade_price():
 
     with pytest.raises(ValueError, match="pre_trade_price"):
         compute_impact_decay_curve(metaorders, pre_trade_price=0.0, horizons_seconds=[0])
+
+
+from unittest.mock import patch
+
+import numpy as np
+
+from impact.decay import fit_decay_kernel
+
+
+def test_fit_decay_kernel_recovers_known_exponential_parameters():
+    true_perm, true_peak, true_tau = 0.002, 0.01, 120.0
+    horizons = [0, 30, 60, 120, 240, 480, 900, 1800, 3600]
+    horizons_arr = np.array(horizons, dtype=float)
+    true_y = true_perm + (true_peak - true_perm) * np.exp(-horizons_arr / true_tau)
+    rng = np.random.default_rng(seed=3)
+    noise = rng.normal(0, 0.0002, len(horizons))
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": horizons, "mean_impact": true_y + noise}
+    )
+
+    result = fit_decay_kernel(decay_curve)
+
+    assert result["perm"] == pytest.approx(true_perm, abs=0.001)
+    assert result["peak"] == pytest.approx(true_peak, abs=0.001)
+    assert result["tau"] == pytest.approx(true_tau, abs=20)
+    assert result["r2"] > 0.9
+
+
+def test_fit_decay_kernel_raises_clear_error_when_insufficient_points():
+    decay_curve = pd.DataFrame({"horizon_seconds": [0, 60], "mean_impact": [0.01, 0.005]})
+
+    with pytest.raises(ValueError, match="at least 4"):
+        fit_decay_kernel(decay_curve)
+
+
+def test_fit_decay_kernel_raises_a_clear_error_when_fit_does_not_converge():
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900],
+            "mean_impact": [0.01, 0.008, 0.004, 0.002],
+        }
+    )
+
+    with patch(
+        "impact.decay.curve_fit",
+        side_effect=RuntimeError("Optimal parameters not found"),
+    ):
+        with pytest.raises(ValueError, match="did not converge"):
+            fit_decay_kernel(decay_curve)

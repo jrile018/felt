@@ -91,3 +91,48 @@ def compute_impact_decay_curve(
         )
 
     return pd.DataFrame(rows)
+
+
+def _decay_model(t, perm, peak, tau):
+    return perm + (peak - perm) * np.exp(-t / tau)
+
+
+def fit_decay_kernel(decay_curve: pd.DataFrame) -> dict:
+    """Fit I(t) = perm + (peak - perm) * exp(-t / tau) to an empirical
+    decay curve (output of compute_impact_decay_curve) via nonlinear
+    least squares.
+
+    Returns {"perm": float, "peak": float, "tau": float, "r2": float}.
+    perm is the estimated permanent impact (t -> infinity); peak is the
+    estimated impact immediately after the metaorder completes (t = 0);
+    tau is the exponential decay time constant, in the same time units
+    as horizon_seconds.
+    """
+    if len(decay_curve) < 4:
+        raise ValueError(
+            f"fit_decay_kernel needs at least 4 horizon points to fit 3 "
+            f"parameters with a spare degree of freedom, got {len(decay_curve)}"
+        )
+
+    t = decay_curve["horizon_seconds"].to_numpy(dtype=float)
+    y = decay_curve["mean_impact"].to_numpy(dtype=float)
+
+    peak0 = y[np.argmin(t)]
+    perm0 = y[np.argmax(t)]
+    positive_t = t[t > 0]
+    tau0 = max(float(positive_t.min()), 1.0) if len(positive_t) else 1.0
+
+    try:
+        params, _ = curve_fit(
+            _decay_model, t, y, p0=[perm0, peak0, tau0], maxfev=10000
+        )
+    except RuntimeError as exc:
+        raise ValueError(f"decay kernel fit did not converge: {exc}") from exc
+
+    perm, peak, tau = params
+    fitted = _decay_model(t, *params)
+    ss_res = np.sum((y - fitted) ** 2)
+    ss_tot = np.sum((y - y.mean()) ** 2)
+    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+
+    return {"perm": perm, "peak": peak, "tau": tau, "r2": r2}

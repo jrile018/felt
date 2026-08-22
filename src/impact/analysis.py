@@ -83,7 +83,11 @@ def compare_impact_models(df: pd.DataFrame, min_q_frac: float = 1e-6) -> dict:
 
     results = {}
     for name, (func, p0, param_names) in _MODELS.items():
-        params, _ = curve_fit(func, q, y, p0=p0, maxfev=10000)
+        try:
+            params, _ = curve_fit(func, q, y, p0=p0, maxfev=10000)
+        except RuntimeError as exc:
+            results[name] = {"aic": float("inf"), "params": None, "error": str(exc)}
+            continue
         residuals = y - func(q, *params)
         results[name] = {
             "aic": _aic(residuals, n_params=len(params)),

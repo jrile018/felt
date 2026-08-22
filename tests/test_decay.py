@@ -1,0 +1,143 @@
+import pandas as pd
+import pytest
+
+from impact.decay import attach_post_trade_prices, compute_impact_decay_curve
+
+
+def test_attach_post_trade_prices_finds_latest_price_at_or_before_each_horizon():
+    t0 = pd.Timestamp("2024-01-01", tz="UTC")
+    prices = pd.DataFrame(
+        {
+            "timestamp": [t0 + pd.Timedelta(seconds=i) for i in range(1000)],
+            "price": [100.0 + 0.001 * i for i in range(1000)],
+        }
+    )
+    metaorders = pd.DataFrame(
+        {
+            "side": ["buy", "sell"],
+            "end": [
+                t0 + pd.Timedelta(seconds=100.4),
+                t0 + pd.Timedelta(seconds=500.7),
+            ],
+        }
+    )
+
+    result = attach_post_trade_prices(metaorders, prices, [0, 10, 60])
+
+    assert result["price_at_0s"].iloc[0] == pytest.approx(100.1)
+    assert result["price_at_10s"].iloc[0] == pytest.approx(100.11)
+    assert result["price_at_60s"].iloc[0] == pytest.approx(100.16)
+    assert result["price_at_0s"].iloc[1] == pytest.approx(100.5)
+    assert result["price_at_60s"].iloc[1] == pytest.approx(100.56)
+
+
+def test_attach_post_trade_prices_rejects_negative_horizons():
+    metaorders = pd.DataFrame({"side": ["buy"], "end": [pd.Timestamp.now(tz="UTC")]})
+    prices = pd.DataFrame({"timestamp": [pd.Timestamp.now(tz="UTC")], "price": [100.0]})
+
+    with pytest.raises(ValueError, match="horizons_seconds"):
+        attach_post_trade_prices(metaorders, prices, [-5])
+
+
+def test_compute_impact_decay_curve_averages_signed_impact_per_horizon():
+    metaorders = pd.DataFrame(
+        {
+            "side": ["buy", "sell"],
+            "price_at_0s": [101.0, 99.0],
+            "price_at_60s": [100.5, 99.5],
+        }
+    )
+
+    curve = compute_impact_decay_curve(
+        metaorders, pre_trade_price=100.0, horizons_seconds=[0, 60]
+    )
+
+    assert curve.loc[curve["horizon_seconds"] == 0, "mean_impact"].iloc[0] == pytest.approx(0.01)
+    assert curve.loc[curve["horizon_seconds"] == 60, "mean_impact"].iloc[0] == pytest.approx(0.005)
+    assert curve.loc[curve["horizon_seconds"] == 0, "n"].iloc[0] == 2
+
+
+def test_compute_impact_decay_curve_rejects_nonpositive_pre_trade_price():
+    metaorders = pd.DataFrame({"side": ["buy"], "price_at_0s": [101.0]})
+
+    with pytest.raises(ValueError, match="pre_trade_price"):
+        compute_impact_decay_curve(metaorders, pre_trade_price=0.0, horizons_seconds=[0])
+
+
+from unittest.mock import patch
+
+import numpy as np
+
+from impact.decay import fit_decay_kernel
+
+
+def test_fit_decay_kernel_recovers_known_exponential_parameters():
+    true_perm, true_peak, true_tau = 0.002, 0.01, 120.0
+    horizons = [0, 30, 60, 120, 240, 480, 900, 1800, 3600]
+    horizons_arr = np.array(horizons, dtype=float)
+    true_y = true_perm + (true_peak - true_perm) * np.exp(-horizons_arr / true_tau)
+    rng = np.random.default_rng(seed=3)
+    noise = rng.normal(0, 0.0002, len(horizons))
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": horizons, "mean_impact": true_y + noise}
+    )
+
+    result = fit_decay_kernel(decay_curve)
+
+    assert result["perm"] == pytest.approx(true_perm, abs=0.001)
+    assert result["peak"] == pytest.approx(true_peak, abs=0.001)
+    assert result["tau"] == pytest.approx(true_tau, abs=20)
+    assert result["r2"] > 0.9
+
+
+def test_fit_decay_kernel_raises_clear_error_when_insufficient_points():
+    decay_curve = pd.DataFrame({"horizon_seconds": [0, 60], "mean_impact": [0.01, 0.005]})
+
+    with pytest.raises(ValueError, match="at least 4"):
+        fit_decay_kernel(decay_curve)
+
+
+def test_fit_decay_kernel_raises_a_clear_error_when_fit_does_not_converge():
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900],
+            "mean_impact": [0.01, 0.008, 0.004, 0.002],
+        }
+    )
+
+    with patch(
+        "impact.decay.curve_fit",
+        side_effect=RuntimeError("Optimal parameters not found"),
+    ):
+        with pytest.raises(ValueError, match="did not converge"):
+            fit_decay_kernel(decay_curve)
+
+
+def test_compute_impact_decay_curve_raises_when_side_column_missing():
+    metaorders = pd.DataFrame({"price_at_0s": [101.0]})
+
+    with pytest.raises(ValueError, match="side"):
+        compute_impact_decay_curve(metaorders, pre_trade_price=100.0, horizons_seconds=[0])
+
+
+def test_fit_decay_kernel_raises_when_required_columns_missing():
+    decay_curve = pd.DataFrame({"horizon_seconds": [0, 60, 300, 900]})  # missing mean_impact
+
+    with pytest.raises(ValueError, match="mean_impact"):
+        fit_decay_kernel(decay_curve)
+
+
+def test_fit_decay_kernel_rejects_a_non_physical_negative_tau():
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900],
+            "mean_impact": [0.01, 0.008, 0.004, 0.002],
+        }
+    )
+
+    with patch(
+        "impact.decay.curve_fit",
+        return_value=(np.array([0.001, 0.01, -50.0]), None),
+    ):
+        with pytest.raises(ValueError, match="non-physical"):
+            fit_decay_kernel(decay_curve)

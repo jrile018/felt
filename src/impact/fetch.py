@@ -9,6 +9,7 @@ test coverage.
 import io
 import zipfile
 from pathlib import Path
+from typing import Union
 
 import requests
 
@@ -24,12 +25,16 @@ def daily_archive_url(symbol: str, date: str) -> str:
 
 
 def extract_trades_csv(
-    zip_bytes: bytes, dest_dir, symbol: str, date: str
+    zip_bytes: bytes, dest_dir: Union[str, Path], symbol: str, date: str
 ) -> Path:
     """Extract the single CSV inside a daily aggTrades zip archive to dest_dir.
 
     Returns the path to the extracted CSV.
     """
+    for value, name in [(symbol, "symbol"), (date, "date")]:
+        if ".." in value or "/" in value or "\\" in value:
+            raise ValueError(f"{name} contains invalid characters: {value!r}")
+
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / f"{symbol}-aggTrades-{date}.csv"
@@ -46,7 +51,7 @@ def extract_trades_csv(
     return dest_path
 
 
-def download_daily_trades(symbol: str, date: str, dest_dir) -> Path:
+def download_daily_trades(symbol: str, date: str, dest_dir: Union[str, Path]) -> Path:
     """Download and extract one day of aggTrades for `symbol` on `date`."""
     url = daily_archive_url(symbol, date)
     response = requests.get(url, timeout=60)

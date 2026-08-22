@@ -39,3 +39,11 @@ def test_extract_trades_csv_rejects_archive_with_unexpected_file_count(tmp_path)
         extract_trades_csv(
             buffer.getvalue(), tmp_path, symbol="BTCUSDT", date="2024-01-15"
         )
+
+
+def test_extract_trades_csv_rejects_path_traversal_in_symbol_or_date(tmp_path):
+    with pytest.raises(ValueError, match="invalid characters"):
+        extract_trades_csv(b"", tmp_path, symbol="../etc", date="2024-01-15")
+
+    with pytest.raises(ValueError, match="invalid characters"):
+        extract_trades_csv(b"", tmp_path, symbol="BTCUSDT", date="../../2024-01-15")

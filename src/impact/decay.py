@@ -65,6 +65,10 @@ def compute_impact_decay_curve(
     """
     if pre_trade_price <= 0:
         raise ValueError(f"pre_trade_price must be positive, got {pre_trade_price}")
+    if "side" not in metaorders_with_post_prices.columns:
+        raise ValueError(
+            "metaorders_with_post_prices is missing required column 'side'"
+        )
 
     sign = np.where(metaorders_with_post_prices["side"] == "buy", 1.0, -1.0)
 
@@ -113,6 +117,11 @@ def fit_decay_kernel(decay_curve: pd.DataFrame) -> dict:
             f"fit_decay_kernel needs at least 4 horizon points to fit 3 "
             f"parameters with a spare degree of freedom, got {len(decay_curve)}"
         )
+    missing = {"horizon_seconds", "mean_impact"} - set(decay_curve.columns)
+    if missing:
+        raise ValueError(
+            f"decay_curve is missing required column(s): {sorted(missing)}"
+        )
 
     t = decay_curve["horizon_seconds"].to_numpy(dtype=float)
     y = decay_curve["mean_impact"].to_numpy(dtype=float)
@@ -124,12 +133,22 @@ def fit_decay_kernel(decay_curve: pd.DataFrame) -> dict:
 
     try:
         params, _ = curve_fit(
-            _decay_model, t, y, p0=[perm0, peak0, tau0], maxfev=10000
+            _decay_model,
+            t,
+            y,
+            p0=[perm0, peak0, tau0],
+            maxfev=10000,
+            bounds=([-np.inf, -np.inf, 1e-6], [np.inf, np.inf, np.inf]),
         )
     except RuntimeError as exc:
         raise ValueError(f"decay kernel fit did not converge: {exc}") from exc
 
     perm, peak, tau = params
+    if tau <= 0:
+        raise ValueError(
+            f"fit_decay_kernel produced a non-physical tau <= 0 ({tau}); "
+            f"the exponential decay model does not fit this data"
+        )
     fitted = _decay_model(t, *params)
     ss_res = np.sum((y - fitted) ** 2)
     ss_tot = np.sum((y - y.mean()) ** 2)

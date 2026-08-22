@@ -111,3 +111,33 @@ def test_fit_decay_kernel_raises_a_clear_error_when_fit_does_not_converge():
     ):
         with pytest.raises(ValueError, match="did not converge"):
             fit_decay_kernel(decay_curve)
+
+
+def test_compute_impact_decay_curve_raises_when_side_column_missing():
+    metaorders = pd.DataFrame({"price_at_0s": [101.0]})
+
+    with pytest.raises(ValueError, match="side"):
+        compute_impact_decay_curve(metaorders, pre_trade_price=100.0, horizons_seconds=[0])
+
+
+def test_fit_decay_kernel_raises_when_required_columns_missing():
+    decay_curve = pd.DataFrame({"horizon_seconds": [0, 60, 300, 900]})  # missing mean_impact
+
+    with pytest.raises(ValueError, match="mean_impact"):
+        fit_decay_kernel(decay_curve)
+
+
+def test_fit_decay_kernel_rejects_a_non_physical_negative_tau():
+    decay_curve = pd.DataFrame(
+        {
+            "horizon_seconds": [0, 60, 300, 900],
+            "mean_impact": [0.01, 0.008, 0.004, 0.002],
+        }
+    )
+
+    with patch(
+        "impact.decay.curve_fit",
+        return_value=(np.array([0.001, 0.01, -50.0]), None),
+    ):
+        with pytest.raises(ValueError, match="non-physical"):
+            fit_decay_kernel(decay_curve)

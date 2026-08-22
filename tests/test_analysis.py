@@ -53,6 +53,25 @@ def test_compare_impact_models_prefers_linear_when_data_is_linear():
     assert results["linear"]["aic"] < results["log"]["aic"]
 
 
+def test_compare_impact_models_drops_rows_with_nan_impact():
+    # A NaN impact (e.g. a metaorder with no arrival price -- see
+    # impact_model.attach_arrival_prices) must not reach curve_fit, which
+    # raises ValueError on any non-finite input.
+    rng = np.random.default_rng(seed=1)
+    n = 300
+    q = np.exp(rng.uniform(np.log(1e-4), np.log(1e-1), n))
+    log_noise = rng.normal(0, 0.03, n)
+    impact = 0.01 * q**0.5 * np.exp(log_noise)
+    impact[0] = np.nan
+    df = pd.DataFrame({"q_frac": q, "impact": impact})
+
+    results = compare_impact_models(df)
+
+    assert results["power_law"]["params"] is not None
+    assert results["linear"]["params"] is not None
+    assert results["log"]["params"] is not None
+
+
 def test_compare_impact_models_handles_a_model_that_fails_to_converge():
     rng = np.random.default_rng(seed=1)
     n = 300

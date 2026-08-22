@@ -72,7 +72,11 @@ def compare_impact_models(df: pd.DataFrame, min_q_frac: float = 1e-6) -> dict:
     (raw, not logged) response variable so their AIC values are
     directly comparable. Lower AIC is the better-supported model.
     """
-    d = df[(df["q_frac"] > min_q_frac) & (df["impact"] != 0)]
+    d = df[
+        (df["q_frac"] > min_q_frac)
+        & (df["impact"] != 0)
+        & df["impact"].notna()
+    ]
     if len(d) < 3:
         raise ValueError(
             f"compare_impact_models needs at least 3 non-degenerate rows, got {len(d)}"

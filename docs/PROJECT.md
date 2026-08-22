@@ -52,6 +52,87 @@ Carried forward here because the Phase 1 SDD workspace gets deleted once merged 
 - Metaorder reconstruction from public trades is a clustering judgment call, not a measurement — different clustering rules can shift α. Mitigation: sensitivity table across clustering parameters (Phase 5), not a single reported number.
 - Permanent-impact estimation (Phase 3) needs a long enough post-trade window to see transience decay without unrelated news contaminating the path. Budget real time for this; don't treat the first kernel estimate as final.
 
+## Pilot runs (real data)
+
+Live runs of the full Phase 1–4 pipeline against real BTCUSDT data, ahead
+of the Phase 2 scale-up — not part of the tested engine, one-off manual
+checks (`scripts/run_pilot.py`, `scripts/run_pilot_week.py`). Three real
+bugs surfaced and were fixed along the way (see git log for full detail):
+
+1. **Microsecond-precision `transact_time`.** Binance migrated some
+   aggTrades archives from millisecond- to microsecond-epoch timestamps in
+   2025; `data_loader.py` hardcoded `unit="ms"`, landing every timestamp
+   ~55,000 years in the future and corrupting gap-based clustering. Fixed
+   with per-file unit auto-detection by magnitude.
+2. **Global vs. local reference price.** `add_impact_features` and
+   `compute_impact_decay_curve` measured impact against a single
+   session-wide anchor price (the day's first trade) for every metaorder.
+   Over a full day, BTC's own price drift dwarfs any individual
+   metaorder's impact, so this swamped the size-vs-impact signal (α came
+   out near zero, r² ≈ 0.004). Fixed by computing each metaorder's own
+   local arrival price (last trade strictly before it starts).
+3. **NaN impact reaching `curve_fit`.** A metaorder with no arrival price
+   (the boundary case above) produces a NaN impact; `NaN != 0` is `True`
+   in pandas, so `compare_impact_models`'s degenerate-row filter let it
+   through into `scipy.optimize.curve_fit`, which rejects non-finite
+   input outright. Only surfaced once real data was pooled across
+   multiple days. Fixed by also filtering `.notna()`.
+
+### Day 1 (2026-08-20, 1.6M trades, bugs 1–2 found here)
+
+`max_gap_seconds=1.0` → 196,503 metaorders. α (OLS on logs) = 0.907, 95%
+CI [0.890, 0.927], r² = 0.115, n=64,718. α (direct nonlinear fit) = 0.530.
+Decay curve rose rather than decayed; τ ≈ 490,000s (no decay detected in
+a 4h window). See git history for full single-day numbers.
+
+### Week (2026-08-15 to 2026-08-21 pooled, 6,576,587 trades, bug 3 found here)
+
+`max_gap_seconds=1.0` → 945,313 metaorders (mean 7.0 trades/metaorder,
+median 2, max 2,629). Size normalized by the week's average daily volume
+(20,783.8 BTC), per the standard convention of normalizing by an
+estimation-period average rather than each metaorder's own day.
+
+**Impact law fit** (n=307,490 after filtering): the two fitting
+approaches still disagree, and the disagreement did *not* shrink with
+~5x more data —
+- OLS on logs (`fit_power_law`): α = 0.889, 95% bootstrap CI [0.879, 0.899], r² = 0.086.
+- Direct nonlinear fit to the raw response (`compare_impact_models`): α = 0.452 — close to the textbook √Q value.
+
+The CI is now tight (large n), but it's a tight CI around a *different*
+number than the other estimator gives — the ~2x gap between the two
+methods is a stable feature of this data, not sampling noise. This is
+itself a genuine finding worth investigating (log-space OLS on a
+power-law relationship is known to be sensitive to multiplicative-noise
+assumptions that direct nonlinear least squares isn't) before treating
+either number as "the" exponent.
+
+**Kyle's λ reconciliation:** λ_Kyle = 0.177 vs. √-law-implied λ = 7.07
+(ratio 0.025) at the median trade size.
+
+**Decay curve:** same qualitative shape as Day 1 and even more
+pronounced — mean impact dips slightly after t=0 then rises to 4.8bps
+by t=4h; fitted exponential τ ≈ 1,232,738s (~14.3 days), i.e. no decay
+detected within the window studied, at all, in either sample. This
+consistency across a 7x larger, independent pool of days argues it's a
+structural feature of the same-side-consecutive-trade clustering
+heuristic (picking up momentum/crowd flow, not single-institution
+metaorders) rather than a one-day fluke — exactly the risk flagged
+below and the reason Phase 5's clustering sensitivity table exists.
+
+**No-arbitrage check:** fails Gatheral's condition on both kernel specs
+again — exponential: `|α − 1| = 0.111 > 0.05`; power-law necessary
+condition: `α + γ − 1 = −0.110 < 0`.
+
+**Takeaway:** the engine runs correctly end-to-end on real, multi-day
+data. Two findings look stable across independent samples rather than
+single-day noise: (a) the OLS-on-logs vs. direct-nonlinear-fit exponent
+estimators disagree by ~2x and more data doesn't converge them, and (b)
+no impact decay is detectable within a 4-hour window under this
+clustering rule. Neither is yet a reportable result — both need the
+Phase 5 clustering-sensitivity work and, per the roadmap, more assets —
+but both are concrete, specific things to explain rather than a vague
+"weak fit," which is real progress from the Day 1 pilot.
+
 ## Tech stack
 
 Python, pandas, numpy, scipy (curve fitting, bootstrap), pytest. No paid data, no paid compute.

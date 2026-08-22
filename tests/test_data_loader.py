@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from impact.data_loader import load_agg_trades
@@ -48,3 +49,25 @@ def test_load_agg_trades_parses_lowercase_boolean_strings(tmp_path):
     df = load_agg_trades(str(path))
 
     assert list(df["side"]) == ["sell", "buy"]
+
+
+def test_load_agg_trades_detects_microsecond_timestamps(tmp_path):
+    # Binance migrated aggTrades transact_time from millisecond- to
+    # microsecond-epoch precision for many symbols/archives during 2025.
+    # Microsecond values are ~1000x larger (16 digits vs. 13) -- verify
+    # they're detected and parsed correctly rather than silently
+    # misinterpreted as milliseconds (which lands ~55,000 years in the
+    # future and corrupts every downstream timestamp comparison).
+    csv_content = (
+        "1,100.5,0.01,1,1,1700000000000000,True\n"
+        "2,100.6,0.02,2,2,1700000000500000,False\n"
+        "3,100.4,0.03,3,3,1700000001000000,True\n"
+    )
+    path = tmp_path / "trades.csv"
+    path.write_text(csv_content)
+
+    df = load_agg_trades(str(path))
+
+    assert df["timestamp"].iloc[0] == pd.Timestamp("2023-11-14 22:13:20", tz="UTC")
+    assert df["timestamp"].is_monotonic_increasing
+    assert df["timestamp"].dt.year.max() < 2100

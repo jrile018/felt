@@ -56,18 +56,32 @@ def attach_post_trade_prices(
 
 def compute_impact_decay_curve(
     metaorders_with_post_prices: pd.DataFrame,
-    pre_trade_price: float,
     horizons_seconds: list,
 ) -> pd.DataFrame:
     """Average signed relative impact across metaorders, at each horizon.
 
+    Impact is measured against each metaorder's own local 'arrival_price'
+    column (see impact.impact_model.attach_arrival_prices), not a single
+    global anchor -- a global anchor lets session-wide price drift swamp
+    the decay signal this curve is meant to isolate.
+
     Returns columns: horizon_seconds, mean_impact, std_impact, n.
     """
-    if pre_trade_price <= 0:
-        raise ValueError(f"pre_trade_price must be positive, got {pre_trade_price}")
     if "side" not in metaorders_with_post_prices.columns:
         raise ValueError(
             "metaorders_with_post_prices is missing required column 'side'"
+        )
+    if "arrival_price" not in metaorders_with_post_prices.columns:
+        raise ValueError(
+            "metaorders_with_post_prices is missing required column 'arrival_price'"
+        )
+
+    arrival_price = metaorders_with_post_prices["arrival_price"]
+    invalid = arrival_price.notna() & (arrival_price <= 0)
+    if invalid.any():
+        raise ValueError(
+            f"arrival_price must be positive where present, found "
+            f"{int(invalid.sum())} non-positive value(s)"
         )
 
     sign = np.where(metaorders_with_post_prices["side"] == "buy", 1.0, -1.0)
@@ -82,8 +96,8 @@ def compute_impact_decay_curve(
             )
         impact = (
             sign
-            * (metaorders_with_post_prices[col] - pre_trade_price)
-            / pre_trade_price
+            * (metaorders_with_post_prices[col] - arrival_price)
+            / arrival_price
         )
         rows.append(
             {

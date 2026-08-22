@@ -43,25 +43,33 @@ def test_compute_impact_decay_curve_averages_signed_impact_per_horizon():
     metaorders = pd.DataFrame(
         {
             "side": ["buy", "sell"],
+            "arrival_price": [100.0, 100.0],
             "price_at_0s": [101.0, 99.0],
             "price_at_60s": [100.5, 99.5],
         }
     )
 
-    curve = compute_impact_decay_curve(
-        metaorders, pre_trade_price=100.0, horizons_seconds=[0, 60]
-    )
+    curve = compute_impact_decay_curve(metaorders, horizons_seconds=[0, 60])
 
     assert curve.loc[curve["horizon_seconds"] == 0, "mean_impact"].iloc[0] == pytest.approx(0.01)
     assert curve.loc[curve["horizon_seconds"] == 60, "mean_impact"].iloc[0] == pytest.approx(0.005)
     assert curve.loc[curve["horizon_seconds"] == 0, "n"].iloc[0] == 2
 
 
-def test_compute_impact_decay_curve_rejects_nonpositive_pre_trade_price():
+def test_compute_impact_decay_curve_rejects_nonpositive_arrival_price():
+    metaorders = pd.DataFrame(
+        {"side": ["buy"], "arrival_price": [0.0], "price_at_0s": [101.0]}
+    )
+
+    with pytest.raises(ValueError, match="arrival_price"):
+        compute_impact_decay_curve(metaorders, horizons_seconds=[0])
+
+
+def test_compute_impact_decay_curve_raises_when_arrival_price_column_missing():
     metaorders = pd.DataFrame({"side": ["buy"], "price_at_0s": [101.0]})
 
-    with pytest.raises(ValueError, match="pre_trade_price"):
-        compute_impact_decay_curve(metaorders, pre_trade_price=0.0, horizons_seconds=[0])
+    with pytest.raises(ValueError, match="arrival_price"):
+        compute_impact_decay_curve(metaorders, horizons_seconds=[0])
 
 
 from unittest.mock import patch
@@ -114,10 +122,10 @@ def test_fit_decay_kernel_raises_a_clear_error_when_fit_does_not_converge():
 
 
 def test_compute_impact_decay_curve_raises_when_side_column_missing():
-    metaorders = pd.DataFrame({"price_at_0s": [101.0]})
+    metaorders = pd.DataFrame({"arrival_price": [100.0], "price_at_0s": [101.0]})
 
     with pytest.raises(ValueError, match="side"):
-        compute_impact_decay_curve(metaorders, pre_trade_price=100.0, horizons_seconds=[0])
+        compute_impact_decay_curve(metaorders, horizons_seconds=[0])
 
 
 def test_fit_decay_kernel_raises_when_required_columns_missing():

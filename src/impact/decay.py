@@ -155,3 +155,115 @@ def fit_decay_kernel(decay_curve: pd.DataFrame) -> dict:
     r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
 
     return {"perm": perm, "peak": peak, "tau": tau, "r2": r2}
+
+
+def _decay_model_power_law(t, perm, peak, t0, gamma):
+    return perm + (peak - perm) * (1.0 + t / t0) ** (-gamma)
+
+
+def fit_power_law_kernel(decay_curve: pd.DataFrame) -> dict:
+    """Fit I(t) = perm + (peak - perm) * (1 + t/t0)^(-gamma) to an
+    empirical decay curve via nonlinear least squares. Mirrors
+    fit_decay_kernel's exponential fit but for a power-law decay shape
+    -- the functional form the propagator-model literature (Bouchaud,
+    Gefen, Potters, Wyart) generally favors over pure exponential decay.
+
+    Returns {"perm": float, "peak": float, "t0": float, "gamma": float,
+    "r2": float}. gamma is the power-law decay exponent -- the quantity
+    Gatheral's (2010) necessary no-arbitrage condition (alpha + gamma >= 1,
+    checked in impact.arbitrage.check_no_arbitrage_condition) is stated
+    in terms of.
+    """
+    if len(decay_curve) < 5:
+        raise ValueError(
+            f"fit_power_law_kernel needs at least 5 horizon points to fit "
+            f"4 parameters with a spare degree of freedom, got {len(decay_curve)}"
+        )
+    missing = {"horizon_seconds", "mean_impact"} - set(decay_curve.columns)
+    if missing:
+        raise ValueError(f"decay_curve is missing required column(s): {sorted(missing)}")
+
+    t = decay_curve["horizon_seconds"].to_numpy(dtype=float)
+    y = decay_curve["mean_impact"].to_numpy(dtype=float)
+
+    peak0 = y[np.argmin(t)]
+    perm0 = y[np.argmax(t)]
+    positive_t = t[t > 0]
+    t0_0 = max(float(positive_t.min()), 1.0) if len(positive_t) else 1.0
+
+    try:
+        params, _ = curve_fit(
+            _decay_model_power_law,
+            t,
+            y,
+            p0=[perm0, peak0, t0_0, 0.5],
+            maxfev=20000,
+            bounds=([-np.inf, -np.inf, 1e-6, 1e-3], [np.inf, np.inf, np.inf, 10.0]),
+        )
+    except RuntimeError as exc:
+        raise ValueError(f"power-law decay kernel fit did not converge: {exc}") from exc
+
+    perm, peak, t0, gamma = params
+    fitted = _decay_model_power_law(t, *params)
+    ss_res = np.sum((y - fitted) ** 2)
+    ss_tot = np.sum((y - y.mean()) ** 2)
+    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+
+    return {"perm": perm, "peak": peak, "t0": t0, "gamma": gamma, "r2": r2}
+
+
+def _aicc(residuals: np.ndarray, n_params: int) -> float:
+    """Small-sample-corrected AIC: AICc = AIC + 2k(k+1)/(n-k-1).
+
+    Decay curves typically have very few horizon points relative to the
+    3-4 fitted parameters here -- plain AIC under-penalizes the extra
+    parameter in the power-law model in that regime (verified before
+    this plan was written: it picked the power-law model even on
+    exponential-generated data at n=10). AICc corrects for this.
+    """
+    n = len(residuals)
+    rss = np.sum(residuals**2)
+    aic = n * np.log(rss / n) + 2 * n_params
+    return aic + (2 * n_params * (n_params + 1)) / (n - n_params - 1)
+
+
+def compare_decay_kernels(decay_curve: pd.DataFrame) -> dict:
+    """Fit both an exponential and a power-law decay kernel to the same
+    empirical decay curve, and compare them via AICc. Lower AICc is the
+    better-supported kernel shape.
+
+    Returns {"exponential": {"aicc": float, "params": dict | None,
+    "error": str | None}, "power_law": {...}}. A model that fails to
+    converge or lacks enough points gets aicc=inf and params=None rather
+    than raising, so the comparison always returns both keys.
+    """
+    t = decay_curve["horizon_seconds"].to_numpy(dtype=float)
+    y = decay_curve["mean_impact"].to_numpy(dtype=float)
+
+    results = {}
+
+    try:
+        exp_fit = fit_decay_kernel(decay_curve)
+        fitted = _decay_model(t, exp_fit["perm"], exp_fit["peak"], exp_fit["tau"])
+        results["exponential"] = {
+            "aicc": _aicc(y - fitted, n_params=3),
+            "params": exp_fit,
+            "error": None,
+        }
+    except ValueError as exc:
+        results["exponential"] = {"aicc": float("inf"), "params": None, "error": str(exc)}
+
+    try:
+        pow_fit = fit_power_law_kernel(decay_curve)
+        fitted = _decay_model_power_law(
+            t, pow_fit["perm"], pow_fit["peak"], pow_fit["t0"], pow_fit["gamma"]
+        )
+        results["power_law"] = {
+            "aicc": _aicc(y - fitted, n_params=4),
+            "params": pow_fit,
+            "error": None,
+        }
+    except ValueError as exc:
+        results["power_law"] = {"aicc": float("inf"), "params": None, "error": str(exc)}
+
+    return results

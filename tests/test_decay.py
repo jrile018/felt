@@ -141,3 +141,66 @@ def test_fit_decay_kernel_rejects_a_non_physical_negative_tau():
     ):
         with pytest.raises(ValueError, match="non-physical"):
             fit_decay_kernel(decay_curve)
+
+
+from impact.decay import compare_decay_kernels, fit_power_law_kernel
+
+
+def test_fit_power_law_kernel_recovers_known_parameters():
+    horizons = [0, 30, 60, 120, 240, 480, 900, 1800, 3600, 7200]
+    h = np.array(horizons, dtype=float)
+    true_perm, true_peak, true_t0, true_gamma = 0.002, 0.01, 60.0, 0.6
+    true_y = true_perm + (true_peak - true_perm) * (1 + h / true_t0) ** (-true_gamma)
+    rng = np.random.default_rng(seed=5)
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": horizons, "mean_impact": true_y + rng.normal(0, 0.0002, len(h))}
+    )
+
+    result = fit_power_law_kernel(decay_curve)
+
+    assert result["perm"] == pytest.approx(true_perm, abs=0.001)
+    assert result["peak"] == pytest.approx(true_peak, abs=0.001)
+    assert result["t0"] == pytest.approx(true_t0, abs=50)
+    assert result["gamma"] == pytest.approx(true_gamma, abs=0.3)
+    assert result["r2"] > 0.9
+
+
+def test_fit_power_law_kernel_raises_clear_error_when_insufficient_points():
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": [0, 60, 300, 900], "mean_impact": [0.01, 0.008, 0.004, 0.002]}
+    )
+
+    with pytest.raises(ValueError, match="at least 5"):
+        fit_power_law_kernel(decay_curve)
+
+
+def test_compare_decay_kernels_prefers_power_law_when_data_is_power_law():
+    horizons = [0, 30, 60, 120, 240, 480, 900, 1800, 3600, 7200]
+    h = np.array(horizons, dtype=float)
+    true_perm, true_peak, true_t0, true_gamma = 0.002, 0.01, 60.0, 0.6
+    true_y = true_perm + (true_peak - true_perm) * (1 + h / true_t0) ** (-true_gamma)
+    rng = np.random.default_rng(seed=5)
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": horizons, "mean_impact": true_y + rng.normal(0, 0.0002, len(h))}
+    )
+
+    results = compare_decay_kernels(decay_curve)
+
+    assert results["power_law"]["aicc"] < results["exponential"]["aicc"]
+    assert results["power_law"]["params"] is not None
+    assert results["exponential"]["params"] is not None
+
+
+def test_compare_decay_kernels_prefers_exponential_when_data_is_exponential():
+    horizons = [0, 30, 60, 120, 240, 480, 900, 1800, 3600, 7200]
+    h = np.array(horizons, dtype=float)
+    true_perm, true_peak, true_tau = 0.002, 0.01, 120.0
+    true_y = true_perm + (true_peak - true_perm) * np.exp(-h / true_tau)
+    rng = np.random.default_rng(seed=6)
+    decay_curve = pd.DataFrame(
+        {"horizon_seconds": horizons, "mean_impact": true_y + rng.normal(0, 0.0002, len(h))}
+    )
+
+    results = compare_decay_kernels(decay_curve)
+
+    assert results["exponential"]["aicc"] < results["power_law"]["aicc"]

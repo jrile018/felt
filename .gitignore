@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Raw market data is large and reproducible from source — never commit it
+data/*
+!data/.gitkeep
+
+# Local scratch
+*.log
+.DS_Store

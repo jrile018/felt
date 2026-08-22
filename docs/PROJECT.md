@@ -38,6 +38,15 @@ Either outcome — confirmation or violation — is a citable result. No publish
 - A documented sensitivity table over metaorder-clustering assumptions (this is the main source of estimation ambiguity flagged in the research brief).
 - A written report suitable for an arXiv preprint, regardless of which way the result goes.
 
+## Phase 2 must-haves (from Phase 1's final review)
+
+Carried forward here because the Phase 1 SDD workspace gets deleted once merged — these are concrete guards Phase 2's real-data script needs that the engine itself intentionally left to the caller:
+
+- Before calling `fit_power_law`, check at least 2 rows survive the `q_frac`/`impact` filters; raise a clear error ("insufficient non-degenerate metaorders for impact fit") instead of letting `np.polyfit` throw a bare `TypeError` on an empty array.
+- Validate `pre_trade_price > 0` and `daily_volume > 0` before calling `add_impact_features` — a zero or negative price divides-by-zero into `impact`.
+- Validate the DataFrame passed to `cluster_metaorders`/`add_impact_features` actually has the expected columns before calling — real Binance data will fail these assumptions in ways synthetic test data never did.
+- `data_loader.py`'s `is_buyer_maker` cast relies on pandas' implicit True/False string inference; prefer an explicit `raw["is_buyer_maker"] == "True"` comparison once real archive files are in the loop, for clarity if not correctness.
+
 ## Known risks (from the research brief)
 
 - Metaorder reconstruction from public trades is a clustering judgment call, not a measurement — different clustering rules can shift α. Mitigation: sensitivity table across clustering parameters (Phase 5), not a single reported number.

@@ -5,6 +5,9 @@ venv/
 .pytest_cache/
 .ipynb_checkpoints/
 
+# Worktrees, per-plan SDD workspaces, and other harness-managed scratch
+.claude/
+
 # Raw market data is large and reproducible from source — never commit it
 data/*
 !data/.gitkeep

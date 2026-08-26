@@ -22,10 +22,18 @@ def load_agg_trades(csv_path: str) -> pd.DataFrame:
     Returns columns: timestamp (UTC), price, quantity, side ('buy'/'sell',
     the taker's side). is_buyer_maker=True means the buyer was passive,
     so the taker sold -> side='sell'.
+
+    is_buyer_maker is read explicitly as a string and compared
+    case-insensitively, rather than relying on pandas' implicit
+    True/False-string-to-bool inference during read_csv.
     """
-    raw = pd.read_csv(csv_path, header=None)
+    raw = pd.read_csv(csv_path, header=None, dtype={6: str})
     raw = raw.iloc[:, : len(_COLUMNS)]
     raw.columns = _COLUMNS
+
+    is_buyer_maker = (
+        raw["is_buyer_maker"].astype(str).str.strip().str.lower() == "true"
+    )
 
     df = pd.DataFrame(
         {
@@ -34,7 +42,7 @@ def load_agg_trades(csv_path: str) -> pd.DataFrame:
             ),
             "price": raw["price"].astype(float),
             "quantity": raw["quantity"].astype(float),
-            "side": np.where(raw["is_buyer_maker"].astype(bool), "sell", "buy"),
+            "side": np.where(is_buyer_maker, "sell", "buy"),
         }
     )
     return df.sort_values("timestamp").reset_index(drop=True)

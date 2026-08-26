@@ -10,7 +10,14 @@ as final.
 import pandas as pd
 
 
+_REQUIRED_COLUMNS = {"timestamp", "price", "quantity", "side"}
+
+
 def cluster_metaorders(trades: pd.DataFrame, max_gap_seconds: float) -> pd.DataFrame:
+    missing = _REQUIRED_COLUMNS - set(trades.columns)
+    if missing:
+        raise ValueError(f"trades is missing required column(s): {sorted(missing)}")
+
     trades = trades.sort_values("timestamp").reset_index(drop=True)
 
     groups = []
